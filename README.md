@@ -170,7 +170,10 @@ the evaluation numbers. They are zoomed in: every run starts near −34,000.)
   differs (there is no point restocking on day 99). Without the day count the problem is not Markov in
   the observation; with it, the agent can in principle learn end-of-horizon behaviour, as the DP does.
 - **Fixed horizon as truncation.** Episodes end on a time limit, so `truncated = True`, never
-  `terminated`.
+  `terminated`. For *training*, `train.py` wraps the env so the learner sees the last day as
+  terminal: otherwise stable-baselines3 bootstraps from the value of the final state, i.e. learns as
+  if the shop kept trading after day 100, while every policy here (and the DP) is scored on exactly
+  100 days. Evaluation always uses the raw env.
 - **An exact optimum where possible.** Comparing PPO only with heuristics says nothing about how much
   is left on the table; the dynamic programme gives the absolute yardstick for easy and medium.
 - **Reproducibility.** All randomness comes from the env's seeded `np_random`; the policies never
@@ -178,7 +181,7 @@ the evaluation numbers. They are zoomed in: every run starts near −34,000.)
 
 ## Tests
 
-`pytest` (15 tests, about 10 seconds):
+`pytest` (23 tests, about 40 seconds):
 
 - `check_env` passes on all three configs;
 - the observation carries days left, from 1 at reset to 0 at truncation;
@@ -189,7 +192,12 @@ the evaluation numbers. They are zoomed in: every run starts near −34,000.)
 - reward sanity: "never order" and "order the maximum every day" both cost at least 40% more than an
   untuned (s, S) policy;
 - the DP on a small seasonal config with a lead time: its exact expected value agrees with 2,000
-  simulated episodes, and no (s, S) policy tried beats it.
+  simulated episodes, and no (s, S) policy tried beats it;
+- the DP against an independent brute-force recursion (lead times 0, 1, 2): identical values in
+  every state, and its chosen order attains the minimum at every stage;
+- invalid reset options (negative stock, weekday outside 0-6) are rejected;
+- training: the learner sees the horizon as terminal, and a very short `train()` run saves a model
+  that loads and plays an episode.
 
 ## Limitations
 
@@ -243,7 +251,7 @@ inventory_rl/dp.py        exact finite-horizon dynamic programming (easy and med
 train.py                  PPO training (writes results/models/ and results/curves/)
 evaluate.py               comparison table, results.json and plot
 app.py                    Streamlit dashboard
-tests/test_env.py         tests
+tests/                    tests
 ```
 
 ## Licence

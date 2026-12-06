@@ -110,3 +110,62 @@ def test_dp_optimum_matches_simulation_and_beats_baselines():
     assert abs(dp.mean() - sol.expected_return()) < 4 * stderr  # exact value agrees with Monte Carlo
     for s, S in [(0, 3), (1, 4), (2, 6), (3, 8)]:  # and (s, S) policies do no better on the same seeds
         assert np.mean([run_episode(env, s_S_policy(s, S), k) for k in seeds]) <= dp.mean()
+
+
+def brute_force_values(cfg, max_demand):
+    """Plain memoised recursion over (t, stock, pipeline, weekday), written independently of dp.py
+    (no vectorisation, no stock cap), using the same truncated demand distribution."""
+    from functools import cache
+    from math import exp, factorial
+
+    env = InventoryEnv(cfg)
+    pmf = []
+    for d in range(7):
+        lam = env.demand_rate(d)
+        p = [exp(-lam) * lam**k / factorial(k) for k in range(max_demand + 1)]
+        p[-1] += 1.0 - sum(p)
+        pmf.append(p)
+
+    @cache
+    def V(t, stock, pipeline, day):
+        if t == cfg.horizon:
+            return 0.0
+        return min(Q(t, stock, pipeline, day, a) for a in range(cfg.max_order + 1))
+
+    @cache
+    def Q(t, stock, pipeline, day, a):
+        cost = (cfg.fixed_cost if a > 0 else 0.0) + cfg.unit_cost * a
+        arriving, nxt_pipe = (a, ()) if cfg.lead_time == 0 else (pipeline[0], pipeline[1:] + (a,))
+        y = stock + arriving
+        for k, pk in enumerate(pmf[day]):
+            left, short = max(y - k, 0), max(k - y, 0)
+            cost += pk * (cfg.holding_cost * left + cfg.stockout_penalty * short
+                          + V(t + 1, left, nxt_pipe, (day + 1) % 7))
+        return cost
+
+    return V, Q
+
+
+@pytest.mark.parametrize("lead_time", [0, 1, 2])
+def test_dp_matches_brute_force(lead_time):
+    from itertools import product
+
+    from inventory_rl.dp import solve
+    from inventory_rl.env import InventoryConfig
+
+    cfg = InventoryConfig(lead_time=lead_time, demand_mean=1.5, seasonality=0.5, max_order=3, horizon=4,
+                          fixed_cost=2.0)
+    # max_stock large enough that the DP's stock cap never binds (start <= 8, + 3 a day for 4 days).
+    sol = solve(cfg, max_stock=25, max_demand=8)
+    V, Q = brute_force_values(cfg, max_demand=8)
+    for stock, pipe, day in product(range(9), product(range(cfg.max_order + 1), repeat=lead_time), range(7)):
+        assert sol.value0[(stock, *pipe, day)] == pytest.approx(V(0, stock, pipe, day), abs=1e-9)
+        for t in range(cfg.horizon):  # the DP's action attains the optimum at every stage
+            a = int(sol.policy[(t, stock, *pipe, day)])
+            assert Q(t, stock, pipe, day, a) == pytest.approx(V(t, stock, pipe, day), abs=1e-9)
+
+
+@pytest.mark.parametrize("options", [{"initial_stock": -1}, {"day": 7}, {"day": -1}])
+def test_reset_rejects_invalid_options(options):
+    with pytest.raises(ValueError):
+        InventoryEnv("easy").reset(seed=0, options=options)

@@ -85,6 +85,8 @@ class InventoryEnv(gym.Env):
         self.stock = int(options.get("initial_stock", self.np_random.integers(0, high + 1)))
         self.pipeline = np.zeros(c.lead_time, dtype=np.int64)
         self.day = int(self.np_random.integers(0, 7)) if "day" not in options else int(options["day"])
+        if self.stock < 0 or not 0 <= self.day <= 6:
+            raise ValueError(f"invalid reset options: initial_stock={self.stock}, day={self.day}")
         self.t = 0
         return self._obs(), {"stock": self.stock}
 
